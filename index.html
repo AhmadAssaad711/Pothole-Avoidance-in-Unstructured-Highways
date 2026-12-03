@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Potholes in Lane-Free Traffic</title>
+<meta name="description" content="A reinforcement-learning driver that avoids potholes on a lane-free highway shared with traffic, using a gated-residual policy.">
+<style>
+  /* Layout: a single reading column (minima-style project page); clips and figures span the column. */
+  :root {
+    --ink: #111;
+    --muted: #5f6368;
+    --paper: #fdfdfd;
+    --rule: #e3e5e8;
+    --accent: #2a7ae2;
+    --panel: #f4f6f8;
+    --font-body: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    --font-math: "Times New Roman", "STIX Two Text", Times, serif;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --ink: #e8eaed; --muted: #a3a9b1; --paper: #15171a; --rule: #30343a; --accent: #7cb3ff; --panel: #1d2024;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --ink: #e8eaed; --muted: #a3a9b1; --paper: #15171a; --rule: #30343a; --accent: #7cb3ff; --panel: #1d2024;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--paper); color: var(--ink); font: 400 16px/1.6 var(--font-body); }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  a:focus-visible, video:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .wrapper { max-width: 1000px; margin: 0 auto; padding: 0 30px; }
+  @media (max-width: 800px) { .wrapper { padding: 0 16px; } }
+
+  .site-header { border-top: 5px solid #424242; border-bottom: 1px solid var(--rule); }
+  .site-header .wrapper { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 20px; min-height: 56px; }
+  .site-title { font-size: 22px; font-weight: 300; letter-spacing: -0.5px; color: var(--ink); }
+  .site-title:hover { text-decoration: none; }
+  .site-nav { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 15px; }
+  .site-nav a { color: var(--ink); }
+
+  main { padding: 30px 0 40px; }
+  h1, h2, h3 { font-weight: 400; text-wrap: balance; line-height: 1.25; }
+  h1 { font-size: 34px; letter-spacing: -0.5px; margin: 0 0 12px; }
+  h2 { font-size: 27px; margin: 44px 0 12px; padding-top: 8px; border-top: 1px solid var(--rule); }
+  h3 { font-size: 20px; margin: 30px 0 8px; }
+  p, ul { margin: 0 0 14px; }
+  ul { padding-left: 24px; }
+  li { margin-bottom: 4px; }
+  .lede { font-size: 18px; color: var(--muted); max-width: 46em; }
+  .prose { max-width: 46em; }
+
+  .code-link { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 18px 0 26px; }
+  .button { display: inline-block; padding: 7px 14px; border-radius: 6px; background: #24292f; color: #fff; font-weight: 600; }
+  .button:hover { background: #3a4148; text-decoration: none; }
+  .code-link span { color: var(--muted); font-size: 14px; }
+
+  .abstract { background: var(--panel); border-left: 4px solid var(--accent); padding: 16px 20px; border-radius: 0 6px 6px 0; }
+  .abstract p:last-child { margin-bottom: 0; }
+
+  figure { margin: 0 0 22px; }
+  figcaption { color: var(--muted); font-size: 14.5px; margin-top: 6px; max-width: 52em; }
+  figcaption b { color: var(--ink); font-weight: 600; }
+  .clip video { display: block; width: 100%; height: auto; background: #464646; border: 1px solid var(--rule); cursor: pointer; }
+  .plot a { display: block; }
+  .plot img { display: block; width: 100%; height: auto; background: #fff; border: 1px solid var(--rule); border-radius: 4px; padding: 10px; }
+  .pair { display: grid; grid-template-columns: 1fr; gap: 10px; }
+
+  .key { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 14px; color: var(--muted); margin: 0 0 18px; }
+  .key span { display: inline-flex; align-items: center; gap: 6px; }
+  .sw { width: 14px; height: 9px; border-radius: 2px; display: inline-block; border: 1px solid rgba(0,0,0,.35); }
+
+  .eq { font-family: var(--font-math); font-size: 19px; text-align: center; margin: 10px 0 16px; overflow-x: auto; }
+  .note { font-size: 14.5px; color: var(--muted); border: 1px solid var(--rule); border-radius: 6px; padding: 10px 14px; max-width: 52em; }
+
+  .site-footer { border-top: 1px solid var(--rule); padding: 22px 0 34px; color: var(--muted); font-size: 14px; }
+
+  @media (max-width: 600px) {
+    h1 { font-size: 27px; }
+    h2 { font-size: 23px; }
+    .plot img { padding: 4px; }
+    /* Narrow screens: a taller crop of each clip around the ego (drawn at 30% of the frame width) and the road ahead. */
+    .clip video { height: 120px; object-fit: cover; object-position: 28% 50%; }
+  }
+</style>
+</head>
+<body>
+<header class="site-header">
+  <div class="wrapper">
+    <a class="site-title" href="#top">Potholes in lane-free traffic</a>
+    <nav class="site-nav" aria-label="Sections">
+      <a href="#abstract">Abstract</a>
+      <a href="#method">Method</a>
+      <a href="#highway">On the highway</a>
+      <a href="#scenarios">Scenarios</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <div class="wrapper">
+    <h1>Learning to avoid potholes in lane-free highway traffic</h1>
+    <!-- TODO: authors, affiliations, venue and paper link. -->
+    <p class="lede">A reinforcement-learning driver that steers around potholes, slows for the ones it cannot avoid,
+      and shares a highway without lanes with other cars.</p>
+
+    <p class="code-link">
+      <a class="button" href="https://github.com/AhmadAssaad711/Pothole-Avoidance-in-Unstructured-Highways">View the code on GitHub</a>
+      <span>Pothole-Avoidance-in-Unstructured-Highways</span>
+    </p>
+
+    <figure class="clip">
+      <video src="media/route_traffic_mixed.mp4" muted loop playsinline autoplay preload="auto" aria-label="The policy driving a held-out route with potholes of mixed severity among 27 other cars"></video>
+      <figcaption>A held-out route with potholes of all three severities, among 27 other cars. The ego is the green car.</figcaption>
+    </figure>
+
+    <div class="key" aria-label="How to read the clips">
+      <span><i class="sw" style="background:#32c800"></i>ego vehicle</span>
+      <span><i class="sw" style="background:#86b6ef"></i>low severity</span>
+      <span><i class="sw" style="background:#2a78d6"></i>medium severity</span>
+      <span><i class="sw" style="background:#104281"></i>high severity</span>
+      <span>white line: end of the route</span>
+      <span>top bar: seed, time, speed, distance, modelled damage</span>
+    </div>
+
+    <h2 id="abstract">Abstract</h2>
+    <div class="abstract prose">
+      <p>A pothole on a busy road poses a trade-off: steering around it means moving into space that another car
+        may be about to use. We study this trade-off on a lane-free highway, where vehicles may take any lateral
+        position. The ego car follows kinematic-bicycle dynamics and is driven by a policy trained with PPO. It
+        sees the potholes ahead and its five nearest vehicles, and outputs an acceleration and a target lateral
+        position. Damage is computed per wheel from the length each tyre travels inside a pothole, and grows
+        linearly with severity and with the square of speed.</p>
+      <p>We first train a pothole policy on an empty road and then extend it to traffic with a gated-residual
+        architecture. The frozen pothole steering passes through a learned gate that can close when a car
+        occupies the swerve path, and a residual adds the steering responses to traffic. The residual is
+        exactly zero on a road without other cars, so there the steering is the pothole policy's own. The
+        surrounding drivers also see the potholes and slow down for them. No safety filter acts on the traffic
+        interaction at deployment.</p>
+    </div>
+
+    <h2 id="method">Method</h2>
+    <div class="prose">
+      <ul>
+        <li><b>Road:</b> a 380 m ring, 10.2 m wide, no lanes; 340 m routes from disjoint training, validation and test pools.</li>
+        <li><b>Potholes:</b> ellipses of low, medium or high severity; some avoidable, some (bands) spanning the road.</li>
+        <li><b>Traffic:</b> up to 27 other cars that follow a lane-free car-following model and slow for potholes.</li>
+        <li><b>Actions:</b> acceleration and target lateral position, tracked by a PD controller; only a road-edge filter.</li>
+      </ul>
+    </div>
+    <figure class="plot">
+      <a href="figures/pothole_policy_route.png"><img src="figures/pothole_policy_route.png" loading="lazy" alt="Top: the pothole policy's wheel tracks around the potholes of a route. Bottom: its speed along the route, compared with a constant 16 m/s driver."></a>
+      <figcaption><b>Stage 1: the pothole policy on an empty route.</b> (a) Wheel tracks, darker red is slower. (b) Speed along the route.</figcaption>
+    </figure>
+    <figure class="plot">
+      <a href="figures/architecture.png"><img src="figures/architecture.png" loading="lazy" alt="System diagram: the environment, the observation blocks, the actor with frozen pothole steering, gate and residual, the critic, and the low-level controller."></a>
+      <figcaption><b>Stage 2: the gated-residual policy.</b> The frozen pothole steering is weighted by the gate and the residual is added; a separate head sets the acceleration.</figcaption>
+    </figure>
+    <p class="eq"><i>u</i> = <i>g</i>&thinsp;<i>u</i><sub>pothole</sub> + (1 &minus; <i>g</i>)&thinsp;<i>u</i><sub>hold</sub> + <i>d</i></p>
+    <div class="prose">
+      <ul>
+        <li><b>Gate <i>g</i>:</b> reads only the cars on the swerve path; 0.97 when it is clear.</li>
+        <li><b>Residual <i>d</i>:</b> the response to the surrounding cars, exactly zero on an empty road.</li>
+      </ul>
+    </div>
+
+    <h2 id="highway">On the highway</h2>
+    <p class="prose">Held-out test routes with 27 other cars.</p>
+    <figure class="clip">
+      <video src="media/route_traffic_high.mp4" muted loop playsinline preload="metadata" aria-label="High-severity route in traffic"></video>
+      <figcaption><b>High severity.</b> Around the gates and patches, slow over the bands.</figcaption>
+    </figure>
+    <figure class="clip">
+      <video src="media/route_empty_high.mp4" muted loop playsinline preload="metadata" aria-label="The same route on an empty road"></video>
+      <figcaption><b>The same route, empty road.</b> The pothole skill steers alone.</figcaption>
+    </figure>
+
+    <h3>One route, three severities</h3>
+    <figure class="clip">
+      <video src="media/route1_low.mp4" muted loop playsinline preload="metadata" aria-label="Route 1, low severity, in traffic"></video>
+      <figcaption><b>Low.</b></figcaption>
+    </figure>
+    <figure class="clip">
+      <video src="media/route1_medium.mp4" muted loop playsinline preload="metadata" aria-label="Route 1, medium severity, in traffic"></video>
+      <figcaption><b>Medium.</b></figcaption>
+    </figure>
+    <figure class="clip">
+      <video src="media/route1_high.mp4" muted loop playsinline preload="metadata" aria-label="Route 1, high severity, in traffic"></video>
+      <figcaption><b>High.</b> The higher the severity, the slower the ego drives the route.</figcaption>
+    </figure>
+
+    <h3>More routes</h3>
+    <figure class="clip">
+      <video src="media/route_traffic_medium.mp4" muted loop playsinline preload="metadata" aria-label="Another held-out route, medium severity"></video>
+      <figcaption><b>Medium severity.</b></figcaption>
+    </figure>
+    <figure class="clip">
+      <video src="media/route_traffic_mixed_b.mp4" muted loop playsinline preload="metadata" aria-label="Another held-out route, mixed severity"></video>
+      <figcaption><b>Mixed severity.</b></figcaption>
+    </figure>
+
+    <h2 id="scenarios">Scenarios</h2>
+    <p class="prose">Hand-built scenes that isolate one decision each. Plots are logged from the same runs.</p>
+
+    <h3>Going around</h3>
+    <figure class="clip">
+      <video src="media/corridor_free.mp4" muted loop playsinline preload="metadata" aria-label="Escape corridor free: the ego goes around the pothole"></video>
+      <figcaption><b>Free corridor above.</b></figcaption>
+    </figure>
+    <figure class="clip">
+      <video src="media/corridor_below.mp4" muted loop playsinline preload="metadata" aria-label="The ego goes around the pothole on the lower side"></video>
+      <figcaption><b>Free corridor below.</b></figcaption>
+    </figure>
+    <figure class="clip">
+      <video src="media/oblique.mp4" muted loop playsinline preload="metadata" aria-label="The ego goes around a diagonal pothole"></video>
+      <figcaption><b>Diagonal pothole.</b></figcaption>
+    </figure>
+    <figure class="clip">
+      <video src="media/gap_thread.mp4" muted loop playsinline preload="metadata" aria-label="The ego moves into the gap between two potholes"></video>
+      <figcaption><b>Through the gap between two potholes.</b></figcaption>
+    </figure>
+
+    <h3>Several potholes</h3>
+    <figure class="clip">
+      <video src="media/two_potholes.mp4" muted loop playsinline preload="metadata" aria-label="Two potholes in a row in traffic"></video>
+      <figcaption><b>Two potholes.</b> The pothole skill acts twice, with traffic driving in between.</figcaption>
+    </figure>
+    <figure class="clip">
+      <video src="media/three_potholes.mp4" muted loop playsinline preload="metadata" aria-label="Three potholes in a row in traffic"></video>
+      <figcaption><b>Three potholes,</b> alternating sides.</figcaption>
+    </figure>
+
+    <h3>Who steers</h3>
+    <figure class="clip">
+      <video src="media/highway_pothole_highway.mp4" muted loop playsinline preload="metadata" aria-label="Highway driving, then pothole avoidance, then highway driving"></video>
+      <figcaption><b>Highway, pothole, highway.</b> Traffic driving steers until the pothole comes into view; pothole avoidance takes over, then hands back.</figcaption>
+    </figure>
+    <figure class="plot">
+      <a href="figures/skill_share_transition.png"><img src="figures/skill_share_transition.png" loading="lazy" alt="Top: the ego path and nearby cars at three moments. Bottom: the share of the steering command due to pothole avoidance versus traffic along the road."></a>
+      <figcaption><b>Share of the steering due to the pothole</b> (against the same policy with the pothole removed), along the path and along the road.</figcaption>
+    </figure>
+    <figure class="clip">
+      <video src="media/pothole_then_traffic.mp4" muted loop playsinline preload="metadata" aria-label="Pothole steering followed by traffic steering"></video>
+      <figcaption><b>Pothole steering, then traffic.</b> The swerve path is clear, so the gate stays open; past the pothole the residual steers among the cars.</figcaption>
+    </figure>
+    <figure class="plot">
+      <a href="figures/handover.png"><img src="figures/handover.png" loading="lazy" alt="Ego path coloured by the gate; the gate along the road; the pothole steering and the residual along the road."></a>
+      <figcaption><b>Handover.</b> (a) Path coloured by the gate. (b) Gate. (c) Pothole steering first, residual after.</figcaption>
+    </figure>
+
+    <h3>Traffic on the way around</h3>
+    <figure class="clip">
+      <video src="media/overtaken.mp4" muted loop playsinline preload="metadata" aria-label="A faster car approaches on the free side; the ego moves over ahead of it"></video>
+      <figcaption><b>A faster car on the free side.</b> The ego speeds up and moves over ahead of it.</figcaption>
+    </figure>
+    <p class="note prose">Closing the gate for a blocked swerve path is learned reliably by two of the five training
+      seeds (3 and 4); the clips below use seed 3.</p>
+    <figure class="clip">
+      <video src="media/corridor_occupied.mp4" muted loop playsinline preload="metadata" aria-label="Escape corridor occupied: the ego holds its line"></video>
+      <figcaption><b>Corridor occupied.</b> The pothole of the free-corridor clip, with three cars in the corridor: the ego holds its line and slows.</figcaption>
+    </figure>
+    <figure class="plot">
+      <a href="figures/gate_contrast.png"><img src="figures/gate_contrast.png" loading="lazy" alt="Ego paths with the corridor free and occupied, and the gate along the road in both cases."></a>
+      <figcaption><b>Free vs occupied.</b> (a) Both paths; boxes are the cars at the dotted moment. (b) Gate.</figcaption>
+    </figure>
+    <figure class="clip">
+      <video src="media/path_clears.mp4" muted loop playsinline preload="metadata" aria-label="The gate reopens as the blocking car drops back"></video>
+      <figcaption><b>Waiting for the path to clear.</b> A slower car blocks the swerve path; the gate reopens as it drops back.</figcaption>
+    </figure>
+    <figure class="plot">
+      <a href="figures/gate_path_clears.png"><img src="figures/gate_path_clears.png" loading="lazy" alt="Ego path coloured by the gate with cars at two moments, and the gate rising along the road."></a>
+      <figcaption><b>The gate reopens</b> as the blocking car drops back.</figcaption>
+    </figure>
+    <figure class="clip">
+      <video src="media/boxed_in.mp4" muted loop playsinline preload="metadata" aria-label="Boxed in: the ego brakes and crosses the pothole in its line"></video>
+      <figcaption><b>Boxed in.</b> No way around: the ego brakes and crosses in its own line.</figcaption>
+    </figure>
+
+    <h3>Unavoidable</h3>
+    <figure class="clip">
+      <video src="media/band_follower.mp4" muted loop playsinline preload="metadata" aria-label="The ego slows for an unavoidable band with a car behind"></video>
+      <figcaption><b>A band across the road, a car behind.</b> The ego moves to the road edge, where the band is shortest, and slows to cross it; the follower passes.</figcaption>
+    </figure>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrapper">
+    Pothole avoidance in lane-free traffic &middot; part of the safe-RL work on the lane-free highway
+    &middot; <a href="https://ahmadassaad711.github.io/safeRL/">safeRL project page</a>
+  </div>
+</footer>
+
+<script>
+  // Play each clip only while it is on screen; a click toggles play / pause.
+  (function () {
+    var reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var videos = Array.prototype.slice.call(document.querySelectorAll("video"));
+    videos.forEach(function (v) {
+      v.setAttribute("tabindex", "0");
+      var toggle = function () { if (v.paused) { v.play().catch(function () {}); } else { v.pause(); } };
+      v.addEventListener("click", toggle);
+      v.addEventListener("keydown", function (e) { if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggle(); } });
+      if (reduce) { v.removeAttribute("autoplay"); v.pause(); v.setAttribute("controls", ""); }
+    });
+    if (reduce || !("IntersectionObserver" in window)) { return; }
+    var seen = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting) { e.target.play().catch(function () {}); } else { e.target.pause(); }
+      });
+    }, { threshold: 0.25 });
+    videos.forEach(function (v) { seen.observe(v); });
+  })();
+</script>
+</body>
+</html>
