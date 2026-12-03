@@ -6,6 +6,13 @@ shares a highway without lanes with other cars.
 **Project page:** https://ahmadassaad711.github.io/Pothole-Avoidance-in-Unstructured-Highways/
 (clips and figures of the final policy).
 
+> **Source repository.** This repository is a standalone copy of the pothole code, released together with
+> the paper. Development happens in the lab repository
+> [AhmadAssaad711/agv_Unstructured_Labs](https://github.com/AhmadAssaad711/agv_Unstructured_Labs)
+> (`research/safe-rl/safeRL_workspace/`), which holds the full commit history, the experiment logs and
+> later updates. This copy was taken from its `master` at commit `93274f6`, keeping only the pothole code
+> and the files it imports; its history starts at that snapshot.
+
 ## Abstract
 
 A pothole on a busy road poses a trade-off: steering around it means moving into space that another car
