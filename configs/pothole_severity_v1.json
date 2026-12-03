@@ -1,0 +1,30 @@
+{
+  "name": "pothole_severity_v1",
+  "description": "Traffic-free laneless PPO with severity-aware pothole handling; four matched arms.",
+  "status": "frozen after pilots 1-5 (see docs/experiments/pothole_severity_v1.md, section 5)",
+  "damage_weight": 240.0,
+  "damage_weight_rule": "Pre-training scripted rule (artifacts/potholes/scripted_scoring_v2) gave 120: smallest grid value with discounted-optimal forced crossing speed median >= 14 m/s at low and <= 6 m/s at high severity, wait last everywhere, bypass optimal on constrained and multiple layouts. Pilots showed the learning signal at 120 is nearly flat (time-budget gain of the best crossing over holding speed: 4 points of ~600) and no severity response in four pilots; the frozen value is the next grid value, 240, at which the scripted time-budget optimum is low: hold 16 m/s, medium ~12 m/s, high 6-8 m/s with a ~37-point gain at high severity.",
+  "timesteps": 300000,
+  "seeds": [0, 1, 2],
+  "checkpoint_freq": 25000,
+  "n_envs": 4,
+  "ppo_config": "Q0_current_aligned",
+  "ppo_overrides": {},
+  "algorithm_options": {
+    "separate_grad_clip": true,
+    "value_loss_fn": "mse",
+    "reason": "With the shared 0.5 gradient clip the damage arms' critic gradient norm (10-67) shrank the policy update 20-100x while the highway-only arm was unaffected (pilot_v3). Applied to every arm."
+  },
+  "task": {
+    "max_policy_steps": 750,
+    "boundary_failure_penalty": -500.0,
+    "timeout_penalty": 0.0
+  },
+  "task_notes": "boundary_failure_penalty -500 (was the reward collision penalty, -2.5): with lambda_D 240 a boundary failure (-2.5 plus ~50 lost continuation value) was cheaper than crossing a severe trench and pilots steered off the road (pilot_v4: 37-53% boundary failures). -500 exceeds the largest episode damage cost (lambda_D x ~1.0). Applied to every arm.",
+  "checkpoint_selection": "argmax over checkpoints of mean validation return_budget (full modeled damage, lambda_D 240, for every arm); ties -> later checkpoint",
+  "evaluation": {
+    "validation_layouts_per_family": 6,
+    "test_layouts_per_family": 30,
+    "diagnostic_layouts_per_family": 3
+  }
+}

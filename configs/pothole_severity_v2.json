@@ -1,0 +1,42 @@
+{
+  "name": "pothole_severity_v2",
+  "description": "Traffic-free laneless PPO, v2 layout distribution: avoid potholes when a corridor exists, cross unavoidable damage at a severity-dependent speed. Four matched arms.",
+  "status": "frozen before training (no v2 pilots): distribution and K changed from v1; every other setting carried over from the frozen v1 protocol",
+  "damage_weight": 240.0,
+  "timesteps": 500000,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "checkpoint_freq": 25000,
+  "n_envs": 4,
+  "ppo_config": "Q0_current_aligned",
+  "ppo_overrides": {},
+  "algorithm_options": {
+    "separate_grad_clip": true,
+    "value_loss_fn": "mse",
+    "reason": "Carried over from pothole_severity_v1 (pilot_v3): with the shared 0.5 gradient clip the damage arms' critic gradient shrank the policy update 20-100x. Applied to every arm."
+  },
+  "task": {
+    "max_policy_steps": 750,
+    "boundary_failure_penalty": -500.0,
+    "timeout_penalty": 0.0
+  },
+  "scenarios": {
+    "distribution": "v2"
+  },
+  "scenario_notes": "v2 families: clean 0.05, avoidable_patch 0.10, avoidable_gate 0.15, unavoidable_band 0.15, route 0.55 (2-3 events with at least one avoidable and one unavoidable, one severity per event). Avoidable events always leave a contact-free corridor with >= 0.6 m centre slack; unavoidable events span the reachable wheel band. Hazard zone 50-280 m after the start, events >= 55 m apart. See src/saferl/potholes/scenarios.py (ScenarioSpace.v2).",
+  "observation": {
+    "slots": 4
+  },
+  "observation_notes": "K = 4: a gate is at most two potholes, so the current event and the next one always fit in the slots.",
+  "checkpoint_selection": "argmax over checkpoints of mean validation return_budget (full modeled damage, lambda_D 240, for every arm); ties -> later checkpoint",
+  "evaluation": {
+    "validation_layouts_per_family": 6,
+    "test_layouts_per_family": 30,
+    "diagnostic_layouts_per_family": 3
+  },
+  "timesteps_rule": "500k (v1: 300k) because 7 of 12 v1 selected checkpoints were at 275k-300k, i.e. learning had not flattened.",
+  "damage_weight_rule": "Kept at the v1 value 240. Scripted scoring on v2 diagnostic layouts (artifacts/potholes/scripted_scoring_v2dist, 8 layouts/family, time-budget objective) confirms the intended structure at 240: bypass is optimal on every avoidable layout at every severity (+34 to +207 over holding speed); on unavoidable bands the best crossing speed falls with severity (low: hold 16 m/s, medium: 10 m/s, high: 4 m/s); on routes the best maneuver is bypass + brake (low: bypass and hold, medium: brake to 10, high: brake to 4)."
+}

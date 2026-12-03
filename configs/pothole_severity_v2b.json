@@ -1,0 +1,46 @@
+{
+  "name": "pothole_severity_v2b",
+  "description": "Traffic-free laneless PPO, v2 layout distribution: avoid potholes when a corridor exists, cross unavoidable damage at a severity-dependent speed. Four matched arms.",
+  "status": "frozen after pilot_v2b / pilot_v2b_lambda: v2 layouts + stall failure, lambda_D 60",
+  "damage_weight": 60.0,
+  "timesteps": 500000,
+  "seeds": [
+    0,
+    1,
+    2
+  ],
+  "checkpoint_freq": 25000,
+  "n_envs": 4,
+  "ppo_config": "Q0_current_aligned",
+  "ppo_overrides": {},
+  "algorithm_options": {
+    "separate_grad_clip": true,
+    "value_loss_fn": "mse",
+    "reason": "Carried over from pothole_severity_v1 (pilot_v3): with the shared 0.5 gradient clip the damage arms' critic gradient shrank the policy update 20-100x. Applied to every arm."
+  },
+  "task": {
+    "max_policy_steps": 750,
+    "boundary_failure_penalty": -500.0,
+    "timeout_penalty": 0.0,
+    "stall_window_s": 10.0,
+    "stall_min_progress_m": 30.0,
+    "stall_failure_penalty": -500.0
+  },
+  "scenarios": {
+    "distribution": "v2"
+  },
+  "scenario_notes": "v2 families: clean 0.05, avoidable_patch 0.10, avoidable_gate 0.15, unavoidable_band 0.15, route 0.55 (2-3 events with at least one avoidable and one unavoidable, one severity per event). Avoidable events always leave a contact-free corridor with >= 0.6 m centre slack; unavoidable events span the reachable wheel band. Hazard zone 50-280 m after the start, events >= 55 m apart. See src/saferl/potholes/scenarios.py (ScenarioSpace.v2).",
+  "observation": {
+    "slots": 4
+  },
+  "observation_notes": "K = 4: a gate is at most two potholes, so the current event and the next one always fit in the slots.",
+  "checkpoint_selection": "argmax over checkpoints of mean validation return_budget (full modeled damage, lambda_D 240, for every arm); ties -> later checkpoint",
+  "evaluation": {
+    "validation_layouts_per_family": 6,
+    "test_layouts_per_family": 30,
+    "diagnostic_layouts_per_family": 3
+  },
+  "timesteps_rule": "500k, as v2.",
+  "damage_weight_rule": "Lowered from 240 at the user's request (240 prices one high-severity band hit at 10.6 s of a ~21 s route's driving reward). Pilot (full arm, 2 seeds, 300k, deterministic final checkpoint on 6 validation layouts/family): lambda 240 and 120 crossed high-severity bands slightly FASTER than low (+0.7 to +3.0 m/s) with stalling/speeding pathologies; lambda 60 was the only weight where both seeds crossed high slower than low (-1.5 m/s, 12/12 pairs each) with 92-100% completion. Scripted scoring (time budget) at 60: bypass optimal on avoidable layouts (+4 to +56), holding speed through bands optimal at every severity.",
+  "task_notes": "Stall failure added after study_v2: a stopped car still earns ~0.29/step of the highway reward (normalised speed error), so policies learned to stop before unavoidable bands and wait for the timeout (full s0: 0% band completion; timeout episodes returned 234 vs 170 for completed ones). gamma 0.99/0.995 made it worse (pilot_v2g). Rule: before completion the body must advance >= 30 m in every 10 s window (3 m/s average), else termination with -500, the boundary-failure penalty. Applied to every arm."
+}

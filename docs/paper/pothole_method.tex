@@ -1,0 +1,426 @@
+% Problem formulation and method: pothole avoidance in laneless traffic.
+% Paper-ready draft. Every value was checked against the code on 2026-11-20
+% (branch PotholesIC2AI). Status notes are LaTeX comments starting "% STATUS".
+% Needs: amsmath, amssymb, booktabs.
+
+\section{Problem Formulation and Method}
+\label{sec:method}
+
+\subsection{Reinforcement learning with PPO}
+\label{sec:rl}
+
+We model driving as a Markov decision process
+$\mathcal{M}=(\mathcal{S},\mathcal{A},P,r,\gamma)$. At each decision step $t$
+the agent observes $s_t\in\mathcal{S}$, applies $a_t\sim\pi_\theta(\cdot\mid s_t)$
+and receives $r_t=r(s_t,a_t,s_{t+1})$. It maximises the expected discounted return
+$J(\theta)=\mathbb{E}_{\pi_\theta}\!\left[\sum_{t\ge0}\gamma^{t}r_t\right]$.
+
+We train the policy with Proximal Policy Optimization (PPO)~\cite{schulman2017ppo}.
+PPO is an on-policy actor--critic method that maximises the clipped surrogate
+\begin{equation}
+L^{\mathrm{CLIP}}(\theta)=\mathbb{E}_t\!\left[\min\!\big(\rho_t(\theta)\hat{A}_t,\;
+\operatorname{clip}(\rho_t(\theta),1-\epsilon,1+\epsilon)\,\hat{A}_t\big)\right],
+\qquad
+\rho_t(\theta)=\frac{\pi_\theta(a_t\mid s_t)}{\pi_{\theta_{\mathrm{old}}}(a_t\mid s_t)},
+\label{eq:ppo}
+\end{equation}
+jointly with a squared-error value loss
+$L^{V}(\phi)=\mathbb{E}_t\big[(V_\phi(s_t)-\hat{R}_t)^2\big]$. Advantages come
+from generalised advantage estimation (GAE),
+\begin{equation}
+\hat{A}_t=\sum_{l\ge0}(\gamma\lambda)^{l}\,\delta_{t+l},\qquad
+\delta_t=r_t+\gamma V_\phi(s_{t+1})-V_\phi(s_t).
+\label{eq:gae}
+\end{equation}
+Route completion and time-outs are truncations: the critic bootstraps through
+them with $V_\phi(s_{t+1})$. Collisions and road departures are true terminations.
+
+We chose PPO primarily for \emph{stability}. The clipped ratio in~\eqref{eq:ppo}
+bounds every policy update. This matters here because the reward combines terms
+of very different magnitude: a dense tracking reward of order one per step,
+pothole-damage prices of order $10$--$10^{2}$ per contact, and terminal
+penalties of $-500$. Clipping keeps a rare large penalty from producing a destructive
+update. PPO also handles continuous actions directly, and the same algorithm and
+hyper-parameters serve the traffic-free and traffic tasks. Finally, it matches
+the laneless-highway study we build on, so the policies are comparable.
+
+Exploration uses generalised state-dependent exploration (gSDE)~\cite{raffin2022gsde}:
+\begin{equation}
+a_t=\mu_\theta(s_t)+\Theta_\varepsilon^{\top}z_\theta(s_t),\qquad
+\Theta_\varepsilon\sim\mathcal{N}\!\big(0,\operatorname{diag}(\sigma^2)\big),
+\end{equation}
+where $z_\theta$ is the last hidden layer of the actor and $\Theta_\varepsilon$
+is resampled every 20 steps. The resulting exploration is smooth in time, which
+the lateral manoeuvres of Section~\ref{sec:action} require. All
+hyper-parameters are listed in Table~\ref{tab:ppo}.
+
+\begin{table}[t]
+\centering
+\caption{PPO hyper-parameters (all runs).}
+\label{tab:ppo}
+\begin{tabular}{@{}ll@{}}
+\toprule
+Discount $\gamma$ / GAE $\lambda$ & $0.98$ / $0.95$\\
+Clip range $\epsilon$ & $0.2$\\
+Learning rate & $3\times10^{-4}$ (Adam)\\
+Rollout & 4 environments $\times$ 1875 steps $=7500$ transitions\\
+Minibatch / epochs & 500 / 5\\
+Value coefficient / entropy coefficient & $0.5$ / $0$\\
+Gradient-norm clip & $0.5$ (actor and critic clipped separately)\\
+Networks & separate actor and critic MLPs, $[256,128]$, $\tanh$\\
+gSDE & $\log\sigma_0=-2$, resampled every 20 steps\\
+Policy rate / physics rate & 20\,Hz / 100\,Hz\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Simulator: the laneless highway}
+\label{sec:sim}
+
+We use a laneless (lane-free) highway simulator built on the
+\texttt{highway-env} framework~\cite{highway-env}.
+\begin{itemize}
+  \item \textbf{Road.} A ring road of length $L=380$\,m and width $W=10.2$\,m with no lane markings. Vehicles may take any lateral position $y\in[w/2,\,W-w/2]$, where $w=1.8$\,m is the body width. All vehicles measure $3.5\times1.8$\,m.
+  \item \textbf{Timing.} Physics integrates at $100$\,Hz ($\Delta t=0.01$\,s). The policy acts at $20$\,Hz ($\Delta t_\pi=0.05$\,s), and each action is held for five physics steps.
+  \item \textbf{Traffic.} The surrounding vehicles follow the MTM lane-free driver model. Each driver has a persistent personality on a cautious--normal--aggressive scale (25\,\% / 25\,\% / 50\,\%) and a desired speed $v^{d}_n\sim\mathcal{U}[15,25]$\,m/s scaled by its personality. It senses leaders up to $90$\,m ahead.
+  \item \textbf{Car-following.} The longitudinal law is of IDM form:
+\begin{equation}
+\dot v_{x,n}=a_{\max}\!\left[1-\Big(\frac{v_{x,n}}{v^{d}_n}\Big)^{4}-\Big(\frac{s^{*}_n}{s_n}\Big)^{2}\right],\qquad
+s^{*}_n=s_0+\max\!\Big(0,\;v_{x,n}T+\frac{v_{x,n}\,\Delta v_n}{2\sqrt{a_{\max}b}}\Big),
+\label{eq:idm}
+\end{equation}
+with $a_{\max}=1.4$\,m/s$^2$, $b=2$\,m/s$^2$, $T=1.2$\,s and $s_0=2$\,m; the personality scales $s_0$ and $v^{d}_n$. Lateral interaction terms add lane-free overtaking and yielding.
+  \item \textbf{Episodes.} Initial scenes are spawned collision-free, and a collision ends the episode.
+\end{itemize}
+The laneless-highway study~\cite{laneless-study} trained its traffic policy with
+55 vehicles. The joint task of Section~\ref{sec:joint} uses 28: half that density.
+
+\subsection{Vehicle dynamics}
+\label{sec:dynamics}
+
+\paragraph{Surrounding traffic: planar point mass.}
+Every surrounding vehicle is a planar double integrator driven by road-frame
+accelerations $(a_x,a_y)$:
+\begin{equation}
+\mathbf{p}_{k+1}=\mathbf{p}_k+\mathbf{v}_k\Delta t+\tfrac12\mathbf{a}_k\Delta t^2,\qquad
+\mathbf{v}_{k+1}=\mathbf{v}_k+\mathbf{a}_k\Delta t,
+\label{eq:pointmass}
+\end{equation}
+with $\mathbf{p}=(x,y)$ and $\mathbf{v}=(v_x,v_y)$. It is subject to
+$|a_x|,|a_y|\le3$\,m/s$^2$, $0\le v_x\le45$\,m/s and $|v_y|\le0.3\max(v_x,1)$.
+The longitudinal coordinate is taken modulo $L$. This is the vehicle model of
+the lane-free traffic literature, and MTM is calibrated on it.
+
+\paragraph{Ego vehicle: kinematic bicycle.}
+The ego follows the kinematic bicycle model~\cite{rajamani2011,kong2015kinematic}
+referenced at its centre of gravity (CG). Its state is
+$\xi=(x,y,\psi,v,\delta)$ and its inputs are the longitudinal acceleration $a$
+and the commanded steering angle $\delta_{\mathrm{cmd}}$:
+\begin{equation}
+\begin{aligned}
+\dot x&=v\cos(\psi+\beta), &\qquad \dot\psi&=\frac{v}{l_r}\sin\beta,\\
+\dot y&=v\sin(\psi+\beta), &\qquad \dot v&=a,\\
+\beta&=\arctan\!\Big(\frac{l_r}{\ell}\tan\delta\Big), &\qquad
+\dot\delta&=\frac{1}{\tau_\delta}\big(\delta_{\mathrm{cmd}}-\delta\big).
+\end{aligned}
+\label{eq:bicycle}
+\end{equation}
+Here $\psi$ is the yaw angle, $\beta$ the slip angle at the CG and
+$\chi=\psi+\beta$ the course angle. The parameters are:
+\begin{itemize}
+  \item wheelbase $\ell=2.4$\,m, with the CG midway ($l_f=l_r=1.2$\,m);
+  \item steering limit $|\delta|\le\delta_{\max}=0.5$\,rad;
+  \item a first-order steering actuator with time constant $\tau_\delta=0.1$\,s, which avoids the instantaneous slip jump of the static kinematic model.
+\end{itemize}
+Equation~\eqref{eq:bicycle} is integrated with explicit Euler at $100$\,Hz, with
+$v\in[0,45]$\,m/s and the same road bounds as the traffic. The ego's road-frame
+velocity, used by the traffic and the observation, is
+$(v_x,v_y)=v(\cos\chi,\sin\chi)$.
+% STATUS: implemented as ego_dynamics = "kinematic_bicycle" (opt-in; the
+% point-mass ego remains the default). Pothole policies are being re-trained
+% on it; S_pen1 (point-mass) transfer test running.
+
+\paragraph{From commanded accelerations to throttle and steering.}
+\label{sec:steering}
+The policy and its tracking layer (Section~\ref{sec:action}) produce a desired
+road-frame acceleration $(a_x^{\star},a_y^{\star})$. We realise it through the
+bicycle's two physical inputs.
+\begin{enumerate}
+  \item Project it onto the path tangent and normal at the current course $\chi$:
+\begin{equation}
+a=a_x^{\star}\cos\chi+a_y^{\star}\sin\chi,\qquad
+a_n=-a_x^{\star}\sin\chi+a_y^{\star}\cos\chi .
+\label{eq:project}
+\end{equation}
+The tangential part $a$ is the throttle/brake command.
+  \item Obtain the steering command by inverting the bicycle's steady-state
+  normal acceleration $a_n=v\dot\chi=v^{2}\sin\beta/l_r$ (for $\dot\beta=0$):
+\begin{equation}
+\beta_{\mathrm{cmd}}=\arcsin\!\Big(\operatorname{clip}\Big(\frac{l_r\,a_n}{\max(v,v_0)^{2}},\,\pm\sin\beta_{\max}\Big)\Big),\qquad
+\delta_{\mathrm{cmd}}=\arctan\!\Big(\frac{\ell}{l_r}\tan\beta_{\mathrm{cmd}}\Big),
+\label{eq:steer}
+\end{equation}
+  with $v_0=1$\,m/s and $\beta_{\max}=\arctan\!\big(\tfrac{l_r}{\ell}\tan\delta_{\max}\big)$.
+\end{enumerate}
+For small angles this reduces to the familiar $\delta\approx\ell a_y^{\star}/v^{2}$.
+At $v=15$\,m/s a lateral command of $1.5$\,m/s$^2$ corresponds to
+$\delta\approx0.9^\circ$, and the full $3$\,m/s$^2$ to $1.8^\circ$.
+
+With the steering lag, the realised lateral acceleration reaches the command
+within about $0.2$\,s. A one-second $\pm1.5$\,m/s$^2$ step response gave a peak
+yaw of $5.3^\circ$.
+
+\paragraph{Wheel trajectories.}
+\label{sec:wheels}
+Pothole contact is a property of the tyres, not of the body centre. We attach
+four wheel centres to the body at fixed offsets matching a $3.5$\,m city car:
+wheelbase $\ell=2.4$\,m (overhangs $0.55$\,m) and track $b_w=1.5$\,m. The wheel
+positions are
+\begin{equation}
+\mathbf{p}_i(t)=\begin{bmatrix}x(t)\\ y(t)\end{bmatrix}+R\big(\psi(t)\big)\,\mathbf{o}_i,\qquad
+\mathbf{o}_i\in\Big\{\big(\pm\tfrac{\ell}{2},\pm\tfrac{b_w}{2}\big)\Big\},\qquad
+R(\psi)=\begin{bmatrix}\cos\psi&-\sin\psi\\ \sin\psi&\cos\psi\end{bmatrix}.
+\label{eq:wheels}
+\end{equation}
+Over physics frame $k$, wheel $i$ sweeps the segment from $\mathbf{p}_i(t_k)$ to
+$\mathbf{p}_i(t_{k+1})$ at the frame-mean speed
+$v_{ik}=\|\mathbf{p}_i(t_{k+1})-\mathbf{p}_i(t_k)\|/\Delta t$. In a turn the
+four wheels therefore follow different paths and speeds.
+% STATUS: the yaw rotation is applied with the bicycle ego. Point-mass results
+% reported so far used psi = 0 (translation only).
+
+\subsection{Pothole model and damage}
+\label{sec:damage}
+
+\paragraph{Potholes.}
+Pothole $j$ is an ellipse with centre $\mathbf{c}_j$, semi-axes $a_j\ge b_j$,
+orientation $\theta_j\in[0,\pi)$ and severity $\sigma_j\in\{0.5,1,2\}$ (low,
+medium, high). A point $\mathbf{p}$ is inside it when
+\begin{equation}
+g_j(\mathbf{p})=\mathbf{u}^{\top}\operatorname{diag}(a_j^{-2},b_j^{-2})\,\mathbf{u}\le1,\qquad
+\mathbf{u}=R(-\theta_j)(\mathbf{p}-\mathbf{c}_j).
+\label{eq:ellipse}
+\end{equation}
+
+\paragraph{Contact and modeled damage.}
+For each frame, wheel and pothole, the exact segment--ellipse intersection gives
+the fraction $f_{ijk}\in[0,1]$ of the wheel's swept segment that lies inside. The
+modeled damage of frame $k$ is
+\begin{equation}
+D_k=\Delta t\sum_{i=1}^{4}\sum_{j} f_{ijk}\,\sigma_j\left(\frac{v_{ik}}{v_{\mathrm{ref}}}\right)^{p},
+\qquad v_{\mathrm{ref}}=16\ \mathrm{m/s},\quad p=3 .
+\label{eq:damage}
+\end{equation}
+For one wheel crossing a chord of length $\ell_c$ at constant speed $v$,
+\eqref{eq:damage} integrates to
+\begin{equation}
+D=\sigma\,\ell_c\,\frac{v^{\,p-1}}{v_{\mathrm{ref}}^{\,p}}=\frac{\sigma\,\ell_c\,v^{2}}{v_{\mathrm{ref}}^{3}} .
+\label{eq:crossing}
+\end{equation}
+The damage of a crossing thus grows with the square of the speed, linearly with
+the length driven inside the pothole and linearly with severity. Avoiding a
+pothole removes its damage entirely; slowing down reduces it quadratically.
+
+\paragraph{Training cost.}
+On its own,~\eqref{eq:damage} lets the agent trade avoidance for slowing down.
+We add a speed-independent contact price $\mu$:
+\begin{equation}
+C_k=\Delta t\sum_{i,j} f_{ijk}\,\sigma_j\left[\Big(\frac{v_{ik}}{v_{\mathrm{ref}}}\Big)^{p}+\mu\,\frac{v_{ik}}{v_{\mathrm{ref}}}\right],
+\qquad\text{i.e.}\quad
+C=\frac{\sigma\,\ell_c}{v_{\mathrm{ref}}}\left[\Big(\frac{v}{v_{\mathrm{ref}}}\Big)^{p-1}+\mu\right]\ \text{per crossing},
+\label{eq:cost}
+\end{equation}
+with $\mu=1.434$. Slowing down shrinks only the first term, and only avoidance
+removes the second. Avoidable potholes are therefore worth avoiding, while
+unavoidable road-spanning bands still reward slowing in proportion to severity.
+All evaluations report the uncharged damage~\eqref{eq:damage}.
+
+\paragraph{Scenarios.}
+Training and evaluation use dense routes of $340$\,m. Each route contains
+\emph{avoidable} hazard groups and \emph{unavoidable} groups:
+\begin{itemize}
+  \item avoidable: single potholes, gates and patches, with patch rotations up to $\pi/2$ and gate rotations up to $0.6$\,rad;
+  \item unavoidable: road-spanning bands, rotated up to $0.6$\,rad.
+\end{itemize}
+Validation and test pools are fixed and disjoint from the training draws.
+
+\paragraph{Metrics.}
+\begin{itemize}
+  \item modeled damage per kilometre;
+  \item the avoidance-failure rate: the share of avoidable potholes entered by a wheel more than $10\,\%$ of the way from the rim to the centre (shallower grazes are not counted);
+  \item the mean entry speed into unavoidable bands, per severity;
+  \item route completion, and collisions and road departures per kilometre.
+\end{itemize}
+
+\subsection{Observation, action and reward}
+\label{sec:mdp}
+
+\paragraph{Observation ($87$ features).}
+\begin{enumerate}
+  \item \emph{Traffic table} ($6\times5$): the ego and its five nearest neighbours.
+  \begin{itemize}
+    \item Neighbour rows: $[\Delta x/90,\ \Delta y/W,\ v_x/24,\ v_y/7.2,\ v^{d}/24]$.
+    \item Ego row: its unused $(\Delta x,\Delta y)$ entries carry the normalised ego position $(y-W/2)/(W/2)$ and the highway reward's target position $y^{\mathrm{hw}}$ (below), followed by $v_x$, $v_y$ and the target speed.
+  \end{itemize}
+  \item \emph{Previous executed action} ($2$).
+  \item \emph{Pothole slots} ($6\times8$): the visible potholes, sorted by distance. A pothole is visible from $80$\,m ahead of the front axle until the rear axle has passed it. Each slot holds:
+  \begin{itemize}
+    \item presence;
+    \item near-edge distance $/80$;
+    \item lateral offset $/(W/2)$;
+    \item $a_j/2$ and $b_j/2$;
+    \item $\sin2\theta_j$ and $\cos2\theta_j$ (an ellipse is invariant under $\theta\mapsto\theta+\pi$);
+    \item $\sigma_j/2$.
+  \end{itemize}
+  \item \emph{Corridor block} ($7$), for the next hazard group (the potholes overlapping the nearest one longitudinally):
+  \begin{itemize}
+    \item group present, and group distance;
+    \item whether a contact-free constant-$y$ corridor exists;
+    \item whether the current $y$ is blocked;
+    \item signed offset to and half-width of the nearest corridor;
+    \item the group's maximum severity.
+  \end{itemize}
+\end{enumerate}
+
+\paragraph{Action.}
+\label{sec:action}
+The policy outputs $\mathbf{u}=(u_x,u_y)\in[-1,1]^2$.
+\begin{itemize}
+  \item \emph{Longitudinal:} $a_x^{\star}=3u_x$\,m/s$^2$. A speed floor limits braking so the ego never drops below $v_{\min}=4$\,m/s:
+\begin{equation}
+a_x^{\star}\leftarrow\max\!\Big(a_x^{\star},\ \min\!\big(0,(v_{\min}-v_x)/\Delta t_\pi\big)\Big).
+\end{equation}
+  \item \emph{Lateral:} $u_y$ is a \emph{target lateral position}
+  $y^{\star}=y_{lo}+\tfrac12(u_y+1)(y_{hi}-y_{lo})$, with $y_{lo}=w/2+0.2$ and $y_{hi}=W-y_{lo}$. A fixed PD law tracks it:
+\begin{equation}
+a_y^{\star}=\operatorname{clip}\!\big(k_p(y^{\star}-y)-k_d v_y,\ -3,\ 3\big),\qquad k_p=3\ \mathrm{s^{-2}},\ k_d=2.5\ \mathrm{s^{-1}}.
+\label{eq:pd}
+\end{equation}
+\end{itemize}
+Why a position target: with acceleration actions, independent per-step
+exploration noise averages out, so PPO never produces the $1.5$--$3$\,m
+side-step needed to clear a pothole. A shift in the mean of a position target is
+a held lateral position.
+
+\emph{Road-edge filter.} $a_y^{\star}$ is restricted to the interval for which,
+after holding it for one policy step, braking at $d=2.5$\,m/s$^2$ still stops the
+body centre at least $0.05$\,m inside the road:
+\begin{equation}
+y_s(a)=y+v_y\Delta t_\pi+\tfrac12 a\,\Delta t_\pi^{2}+\frac{v_1|v_1|}{2d}\in[y_{\min},y_{\max}],\qquad v_1=v_y+a\,\Delta t_\pi .
+\label{eq:edge}
+\end{equation}
+Since $y_s$ is monotone in $a$, the admissible set is an interval, found by
+bisection. The filter concerns the road edge only. No safety filter acts on
+traffic at deployment.
+
+The resulting $(a_x^{\star},a_y^{\star})$ is then realised as throttle and
+steering through~\eqref{eq:project}--\eqref{eq:steer}.
+
+\paragraph{Reward.}
+\begin{equation}
+r_t=r^{\mathrm{hw}}_t+r^{\mathrm{dmg}}_t+r^{\mathrm{sh}}_t+r^{\mathrm{low}}_t+r^{\mathrm{term}}_t .
+\label{eq:reward}
+\end{equation}
+
+\emph{Highway term}, from the laneless-highway study, after Karalakou
+et~al.~\cite{karalakou2023}:
+\begin{equation}
+r^{\mathrm{hw}}=\frac{\varepsilon}{\varepsilon+w_x c_x+w_y c_y+w_f c_f}+w_p\min\!\Big(\frac{\Delta x_t}{2\,\mathrm{m}},1.25\Big)-w_j\tanh\!\Big(\frac{\|\mathbf{j}_t\|}{10}\Big)
++\begin{cases}-2.5&\text{collision}\\ +0.5&\text{overtake}\end{cases}
+\label{eq:hw}
+\end{equation}
+\begin{itemize}
+  \item Speed error: $c_x=|v_x-v^{d}|/v^{d}$, with $v^{d}=16$\,m/s.
+  \item Lateral error: $c_y=|y-y^{\mathrm{hw}}|/W$. Here $y^{\mathrm{hw}}$ is the centre of the free lateral interval nearest the ego, after removing each forward blocker's footprint widened by $0.15$\,m.
+  \item Potential field: $c_f=\min\!\big(1,\sum_n[E(\Delta x_n,\Delta y_n;\alpha_n,\beta_n)+E(\Delta x_n,\Delta y_n;\alpha'_n,\beta'_n)]\big)$, with $E(\Delta x,\Delta y;\alpha,\beta)=0.5\big/\big(1+(\Delta x/\alpha)^2+(\Delta y/\beta)^2\big)$.
+  \begin{itemize}
+    \item Critical semi-axes: $\alpha_n=\tfrac12(l+l_n)$, $\beta_n=\tfrac12(w+w_n)$.
+    \item Broad semi-axes: $\alpha'_n=\alpha_n+1.5\max(v_x-v_{x,n},0)$, $\beta'_n=\beta_n+1.5|v_y-v_{y,n}|$.
+  \end{itemize}
+  \item $\Delta x_t$ is the forward progress over the step, and $\mathbf{j}_t$ the jerk of the applied acceleration.
+  \item Weights: $\varepsilon=0.4$, $w_x=1$, $w_y=0.417$, $w_f=1$, $w_p=0.05$, $w_j=0.02$.
+\end{itemize}
+
+\emph{Damage term:} $r^{\mathrm{dmg}}_t=-\lambda_D\sum_{k\in t}C_k$ with
+$\lambda_D=58.57$, summed over the five physics frames of the step.
+
+\emph{Avoidance shaping:}
+\begin{equation}
+r^{\mathrm{sh}}_t=-\operatorname{clip}\!\Big(1-\frac{d_g}{40\,\mathrm{m}},0,1\Big)\,d_c .
+\end{equation}
+$d_g$ is the distance from the front axle to the next hazard group. $d_c$ is the
+lateral distance from the body centre to the nearest contact-free corridor of
+that group, shrunk by $0.3$\,m, and zero inside a corridor or when the group has
+none (a band).
+
+\emph{Low-speed price:} $r^{\mathrm{low}}_t=-1.29\,(1-v_x/6.97)$ for $v_x<6.97$\,m/s.
+
+\emph{Terminals:} $-500$ for leaving the road, for a stall (less than $30$\,m of
+progress in $10$\,s) and for a collision. Completing the $340$\,m route and the
+$60$\,s time limit are truncations.
+
+\subsection{Joining pothole avoidance with laneless traffic}
+\label{sec:joint}
+
+\paragraph{Formulation.}
+The traffic-free pothole policy and the laneless-highway traffic policy solve
+disjoint problems. On 28-vehicle traffic:
+\begin{itemize}
+  \item the pothole policy crashes 8.2 times per km and completes 5\,\% of routes;
+  \item the highway policy fails to avoid 38\,\% of avoidable potholes and does not slow for bands.
+\end{itemize}
+The joint task places the pothole routes into the traffic of
+Section~\ref{sec:sim}, with these changes.
+\begin{itemize}
+  \item \emph{Traffic and terminal.} 28 vehicles on the ring. A collision ends the episode with $-500$. The highway reward's own $-2.5$ is negligible against $\lambda_D$.
+  \item \emph{Route frame.} The ego keeps the simulator's collision-free spawn state, and the route, with all potholes, is expressed relative to it. Relocating the ego to a fixed start violated the spawn safety condition.
+  \item \emph{Reward.} Equation~\eqref{eq:reward} already contains the full highway reward. Its traffic terms ($c_f$, $y^{\mathrm{hw}}$, overtakes) become active with neighbours present.
+  \item \emph{Pothole-aware traffic.} In the original traffic the other drivers do not perceive potholes.
+\end{itemize}
+
+\paragraph{Why the traffic had to change.}
+In the original traffic, slowing the ego to a severity-appropriate band speed
+($\approx8$\,m/s) in a $15$--$25$\,m/s stream makes the closing followers a
+collision hazard. We tested this directly: with a single other vehicle and no
+safety layer, that one car struck the ego in $17\,\%$ of routes.
+
+No change on the ego's side resolved this:
+\begin{itemize}
+  \item reward shaping;
+  \item training-distribution changes (route length, density mixes);
+  \item a safety filter in the training loop;
+  \item hiding traffic from the observation.
+\end{itemize}
+All of these left $5$--$6$ damage/km and $\approx14$\,m/s band speeds. Changing
+\emph{only} the traffic (cautious drivers at $10$--$16$\,m/s) brought the
+unchanged pothole policy to $2.2$ damage/km and $0.02$ collisions/km.
+
+We therefore make the surrounding drivers perceive potholes, as human drivers
+do. Driver $n$ lowers its desired speed ahead of every pothole whose lateral
+extent overlaps its footprint widened by $0.3$\,m:
+\begin{equation}
+v^{d}_n(t)=\min\!\Big(v^{d,0}_n,\ \min_{j\in\mathcal{J}_n(t)}\sqrt{\big(v^{*}_{\sigma_j}\big)^{2}+2\,b\,d_{nj}(t)}\Big),\qquad
+v^{*}_{\sigma}=\operatorname{interp}\big(\sigma;\ \{0.5,1,2\}\mapsto\{15,13.3,7.8\}\,\mathrm{m/s}\big).
+\label{eq:aware}
+\end{equation}
+\begin{itemize}
+  \item $\mathcal{J}_n$ is the set of potholes ahead within $150$\,m that overlap the driver's path.
+  \item $d_{nj}$ is the distance from its front bumper to the pothole's near edge, zero while over it.
+  \item $b=2$\,m/s$^2$ is its comfortable deceleration.
+\end{itemize}
+Followers respond through the car-following law~\eqref{eq:idm}. Measured over
+the potholes, aware drivers cross at $14.9/14.2/8.9$\,m/s for low/medium/high
+severity. Unaware drivers cross at $17.2/17.0/16.1$\,m/s.
+
+\paragraph{Training.}
+\begin{itemize}
+  \item The joint policy is initialised from the traffic-free pothole policy and fine-tuned with PPO on the joint task, without any safety filter.
+  \item Fine-tuning a converged policy starts with collapsed exploration noise ($\log\sigma\approx-3.4$ against $-2$ at initialisation). We reset $\log\sigma$ to $-2$ after loading.
+  \item A variant adds, as a training-only penalty, the squared norm of the correction that the highway study's control-barrier-function filter would apply to the action. The filter itself is never applied.
+\end{itemize}
+% STATUS (2026-11-20): seven fine-tuning arms running in pothole-aware traffic
+% (point-mass ego); bicycle-ego runs to follow. Results section pending.
+
+% ---- bibliography keys used (add to .bib) ----
+% schulman2017ppo, raffin2022gsde, highway-env, laneless-study,
+% rajamani2011, kong2015kinematic, karalakou2023

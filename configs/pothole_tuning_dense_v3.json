@@ -1,0 +1,59 @@
+{
+ "name": "pothole_tuning_dense_v3",
+ "description": "Base protocol for the Ax reward-weight search on dense pothole routes (v3 layouts with free pothole orientations). The searched weights (damage_weight, task.low_speed_penalty, task.low_speed_threshold_mps, reward_overrides.wy) are overwritten per trial by scripts/tuning/tune_pothole_rewards_ax.py; everything else is fixed.",
+ "status": "tuning base (not frozen)",
+ "damage_weight": 90.0,
+ "timesteps": 500000,
+ "seeds": [
+  0,
+  1
+ ],
+ "checkpoint_freq": 50000,
+ "n_envs": 4,
+ "ppo_config": "Q0_current_aligned",
+ "ppo_overrides": {
+  "ent_coef": 0.0
+ },
+ "ppo_overrides_reason": "pilot_v4: with ent_coef 0.01 and box-clipped latent actions the policy std grew monotonically; ent_coef 0 removes the entropy drift.",
+ "algorithm_options": {
+  "separate_grad_clip": true,
+  "value_loss_fn": "mse"
+ },
+ "task": {
+  "max_policy_steps": 1200,
+  "boundary_failure_penalty": -500.0,
+  "timeout_penalty": 0.0,
+  "stall_window_s": 10.0,
+  "stall_min_progress_m": 30.0,
+  "stall_failure_penalty": -500.0,
+  "low_speed_threshold_mps": 6.0,
+  "low_speed_penalty": 1.0,
+  "min_speed_mps": 4.0
+ },
+ "task_notes": "pilot_v5_dense: without a low-speed price the full arm learned to crawl to the dense hazards and stall (57-78% stall at 300k); with 2.0 per step below 4 m/s it still crawled just above the threshold and stalled (70% at 100k, seed 0), since the stall rule fires below a 3 m/s average. The threshold is therefore searched above the stall speed (4-10 m/s). tuning_dense_v1 (trials 0-3, 500k, 2 seeds): deterministic policies still stopped dead in 4-20% of validation episodes, e.g. braking at -1.4 m/s^2 while holding full lateral acceleration 27 m before the next pothole (lateral speed is capped at 0.3 v, so the car cannot move) - a trap the stochastic policy escapes but the deterministic one does not, whatever the low-speed price (3.75 per step did not prevent it). v2 adds a highway minimum speed of 4 m/s (braking limited at the floor), which makes stalling impossible (4 m/s covers 40 m per 10 s window); the low-speed price now only shapes driving between 4 m/s and its threshold. tuning_dense_v3 (8 trials): with the 37.5 s limit, policies that slowed for the potholes timed out on all-high-severity routes (30-53% vs 3-25% on all-low), so the completion constraint pushed the search to lambda <= 21, where policies ignore severity (damage 0.9-1.35x the straight driver, high entered faster than low). v3 allows 60 s (1200 steps; finishing needs > 5.7 m/s on average); crawling stays excluded by the mean-speed constraint and the low-speed price. lambda below 25 is no longer searched.",
+ "reward_overrides": {
+  "wy": 0.65
+ },
+ "scenarios": {
+  "distribution": "v3",
+  "dense_patch_max_rotation_rad": 1.5707963267948966,
+  "dense_band_max_rotation_rad": 0.6,
+  "dense_gate_max_rotation_rad": 0.6
+ },
+ "scenario_notes": "Dense routes: an event every 25-50 m (patch 0.3 / gate 0.3 / band 0.4), one severity per event. Orientations: patches at any angle, bands up to 0.6 rad (34 deg) off the road normal, gate pieces turned up to 0.6 rad (gates keep exactly one corridor with >= 0.6 m slack).",
+ "observation": {
+  "slots": 6
+ },
+ "damage": {
+  "speed_exponent": 3.0
+ },
+ "evaluation": {
+  "validation_layouts_per_family": 10,
+  "test_layouts_per_family": 40,
+  "diagnostic_layouts_per_family": 4,
+  "selection": {
+   "rule": "near_best_min_damage",
+   "tolerance": 0.02
+  }
+ }
+}
