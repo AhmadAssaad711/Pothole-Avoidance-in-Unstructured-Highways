@@ -1,6 +1,4 @@
 artifacts/
-website/media/
-website/figures/
 __pycache__/
 *.pyc
 .pytest_cache/

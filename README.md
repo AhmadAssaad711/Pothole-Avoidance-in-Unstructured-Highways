@@ -36,7 +36,7 @@ filter acts on the traffic interaction at deployment.
 | [`scripts/analysis/`](scripts/analysis/), [`scripts/figures/`](scripts/figures/) | Gate and residual analysis, scenario figures, paper figures and tables |
 | [`scripts/rendering/`](scripts/rendering/) | `render_pothole_episode.py` (one route), `render_website_media.py` (every website clip) |
 | [`scripts/common/`](scripts/common/) | Shared PPO variant (`LatentActionPPO`), action units and environment helpers |
-| [`website/`](website/) | Project page source (`index.html`); clips and figures are rendered, not versioned |
+| [`website/`](website/) | Project page (`index.html`, clips in `media/`, figures in `figures/`); the same files are served from the `gh-pages` branch |
 | [`docs/`](docs/) | Experiment logs (`experiments/pothole_*.md`) and the method draft (`paper/pothole_method.tex`) |
 | [`tests/`](tests/) | Contact geometry, checkpoint selection, environment protocol, gated-residual policy |
 
